@@ -1,6 +1,6 @@
 // gems - the GEMS Reborn application: Win32 window, Direct3D 11, Dear ImGui.
 //
-//   gems [folder]                       open a kit or bank folder
+//   gems [path]                         open a .MOD, a project folder, a folder of exported banks, or a kit
 //   gems --selftest <kit> [--shot out.png]   scripted run, exits 0 if audio flowed
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -32,6 +32,7 @@ static ID3D11DeviceContext *g_ctx;
 static IDXGISwapChain *g_swap;
 static ID3D11RenderTargetView *g_rtv;
 static UINT g_resize_w, g_resize_h;
+static bool g_close_requested;
 
 static void create_rtv()
 {
@@ -107,6 +108,9 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return true;
     switch (msg) {
+    case WM_CLOSE:
+        g_close_requested = true;           // the loop asks about unsaved edits first
+        return 0;
     case WM_SIZE:
         if (wp != SIZE_MINIMIZED) { g_resize_w = LOWORD(lp); g_resize_h = HIWORD(lp); }
         return 0;
@@ -122,15 +126,15 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 int main(int argc, char **argv)
 {
-    std::string folder, selftest_kit, shot = "out/shot.png";
+    std::string folder, selftest_kit, shot_dir = "out";
     bool selftest = false, light = false;
     for (int i = 1; i < argc; i++) {
         std::string s = argv[i];
         if (s == "--selftest" && i + 1 < argc) { selftest = true; selftest_kit = argv[++i]; }
         else if (s == "--light") light = true;
-        else if (s == "--shot" && i + 1 < argc) shot = argv[++i];
+        else if (s == "--shot" && i + 1 < argc) { shot_dir = argv[++i]; size_t c = shot_dir.find_last_of("/\\"); shot_dir = c == std::string::npos ? "." : shot_dir.substr(0, c); }
         else if (s[0] != '-') folder = s;
-        else { fprintf(stderr, "usage: gems [folder] | gems --selftest <kit> [--shot out.png]\n"); return 2; }
+        else { fprintf(stderr, "usage: gems [path] | gems --selftest <kit> [--shot out\\shot.png] [--light]\n"); return 2; }
     }
 
     // a console program so --selftest can print; started from the desktop it should not leave a console open
@@ -142,7 +146,7 @@ int main(int argc, char **argv)
     SetProcessDPIAware();
     WNDCLASSEXW wc = { sizeof wc, CS_CLASSDC, wndproc, 0, 0, GetModuleHandleW(nullptr), nullptr, LoadCursor(nullptr, IDC_ARROW), nullptr, nullptr, L"GemsRebornWindow", nullptr };
     RegisterClassExW(&wc);
-    RECT r = { 0, 0, 1400, 860 };
+    RECT r = { 0, 0, 1500, 940 };
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"GEMS Reborn", WS_OVERLAPPEDWINDOW, 80, 60, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
     if (!create_device(hwnd)) { fprintf(stderr, "gems: cannot create a Direct3D 11 device\n"); return 1; }
@@ -170,16 +174,15 @@ int main(int argc, char **argv)
     if (light) app.settings.theme = 1;
     ui_theme_apply(app.settings.theme);
     app.dark_changed = false;
-    if (selftest) folder = selftest_kit;
-    else if (folder.empty()) folder = app.settings.last_folder;
-    if (!folder.empty() && !app_open_kit(app, folder))
-        fprintf(stderr, "gems: %s\n", app.message.c_str());
-    if (selftest && !app.kit.loaded) return 1;
-
     SelfTest st;
-    int shot_w = 0, shot_h = 0;
-    double shot_var = 0;
-    bool shot_ok = false;
+    st.kit = selftest_kit;
+    st.out_dir = shot_dir;
+    if (selftest) folder = selftest_kit + "/SHIP/MUSIC/SHIP.MOD";
+    else if (folder.empty()) folder = app.settings.last_folder;
+    if (!folder.empty() && !app_open_path(app, folder))
+        fprintf(stderr, "gems: %s\n", app.message.c_str());
+    if (selftest && !app_model(app)) return 1;
+
     bool first_frame = true;
     auto last = std::chrono::steady_clock::now();
     MSG msg;
@@ -191,6 +194,12 @@ int main(int argc, char **argv)
             if (msg.message == WM_QUIT) running = false;
         }
         if (!running) break;
+        if (g_close_requested) { g_close_requested = false; if (!selftest) app_request_quit(app); }
+        {
+            static std::string last_title;
+            std::string t = app_title(app);
+            if (t != last_title) { SetWindowTextW(hwnd, std::wstring(t.begin(), t.end()).c_str()); last_title = t; }
+        }
         if (g_resize_w && g_resize_h) {
             destroy_rtv();
             g_swap->ResizeBuffers(0, g_resize_w, g_resize_h, DXGI_FORMAT_UNKNOWN, 0);
@@ -216,16 +225,19 @@ int main(int argc, char **argv)
         g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
         g_ctx->ClearRenderTargetView(g_rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-        if (selftest && st.shot_due && !st.shot_taken) {
-            shot_ok = capture_back_buffer(shot.c_str(), shot_w, shot_h, shot_var);
-            st.shot_taken = true;
+        if (selftest && !st.shot_req.empty()) {
+            ShotResult r;
+            r.path = st.shot_req;
+            r.ok = capture_back_buffer(r.path.c_str(), r.w, r.h, r.variance);
+            st.shots.push_back(r);
+            st.shot_req.clear();
         }
         g_swap->Present(1, 0);
         if (selftest && st.done) break;
     }
 
     int code = 0;
-    if (selftest) code = selftest_report(st, app, shot_w, shot_h, shot_var, shot_ok);
+    if (selftest) code = selftest_report(st, app);
     app.settings.channel = app.channel;
     app.settings.save();
     app_shutdown(app);

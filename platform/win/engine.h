@@ -76,6 +76,7 @@ typedef struct engine_meters {
     int   dac_active;           /* sample data was written recently */
     float peak_l, peak_r;       /* peak since the last call, 0..1 */
     unsigned long fm_writes, psg_writes, dac_writes;
+    uint8_t fm_reg[2][256];     /* last value written to each YM2612 register */
 } engine_meters;
 void engine_get_meters(engine *e, engine_meters *m);       /* resets the peaks */
 /* Copies the most recent `n` (<= ENGINE_SCOPE) mono frames at GEMS_SAMPLE_RATE. */

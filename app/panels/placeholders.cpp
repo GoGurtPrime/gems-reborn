@@ -17,14 +17,6 @@ static bool coming(const char *title, const char *what)
 void panel_editor_placeholders(App &a)
 {
     (void)a;
-    if (coming("Patch Editor", "Edit FM patches: algorithm, feedback, four operators, LFO. Reads and writes the original GEMS PATCH.BNK.")) {
-        ImGui::BeginDisabled();
-        static float v[8] = { 4, 3, 0, 31, 0, 2, 1, 15 };
-        static const char *n[] = { "Algorithm", "Feedback", "Detune", "Attack rate", "Decay rate", "Sustain level", "Release rate", "Total level" };
-        for (int i = 0; i < 8; i++) { ImGui::SetNextItemWidth(260); ImGui::SliderFloat(n[i], &v[i], 0, 31, "%.0f"); }
-        ImGui::EndDisabled();
-        ImGui::End();
-    }
     if (coming("Envelope Editor", "Draw modulator envelopes (ENVELOPE.BNK) that sweep pitch, volume or other patch parameters.")) {
         ImVec2 p = ImGui::GetCursorScreenPos(), s(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - 4);
         if (s.y > 20) {

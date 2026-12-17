@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* MIDI note 60 is C4; the driver counts C4 as 48 (the compiler subtracts 12 too). */
+static int driver_note(int midi_note) { return midi_note - 12; }
+
 void midi_router_init(midi_router *r, engine *e)
 {
     memset(r, 0, sizeof *r);
@@ -27,7 +30,7 @@ void midi_router_all_off(midi_router *r)
     for (ch = 0; ch < 16; ch++)
         for (n = 0; n < 128; n++)
             if (r->held[ch][n >> 3] & (1 << (n & 7)))
-                engine_note_off(r->e, ch, n);
+                engine_note_off(r->e, ch, driver_note(n));
     memset(r->held, 0, sizeof r->held);
 }
 
@@ -41,15 +44,19 @@ void midi_router_feed(midi_router *r, int status, int d1, int d2)
     r->last[0] = (unsigned char)status; r->last[1] = (unsigned char)d1; r->last[2] = (unsigned char)d2;
     switch (kind) {
     case 0x90:
+        if (d1 < 12 || d1 > 107)
+            break;                                  /* outside the chips' C0-B7 */
         if (d2) {
             held_set(r, ch, d1, 1);
-            engine_note_on(e, ch, d1);
+            engine_note_on(e, ch, driver_note(d1));
             break;
         }
         /* fall through: note on with velocity 0 is a note off */
     case 0x80:
+        if (d1 < 12 || d1 > 107)
+            break;
         held_set(r, ch, d1, 0);
-        engine_note_off(e, ch, d1);
+        engine_note_off(e, ch, driver_note(d1));
         break;
     case 0xC0:
         engine_prog_change(e, ch, d1);

@@ -255,6 +255,13 @@ static void update_meters(engine *e, const int16_t *src, size_t frames)
         else if (e->dac_quiet < 1000000) e->dac_quiet += (int)frames;
         e->meters.dac_active = e->dac_quiet < GEMS_SAMPLE_RATE / 20;
     }
+    {
+        int r;
+        for (r = 0; r < 256; r++) {
+            e->meters.fm_reg[0][r] = (uint8_t)gems_fm_reg(e->g, 0, r);
+            e->meters.fm_reg[1][r] = (uint8_t)gems_fm_reg(e->g, 1, r);
+        }
+    }
     e->meters.fm_writes = gems_fm_writes(e->g);
     e->meters.psg_writes = gems_psg_writes(e->g);
     e->meters.dac_writes = gems_dac_writes(e->g);

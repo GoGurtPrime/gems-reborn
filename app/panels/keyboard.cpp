@@ -46,7 +46,7 @@ void computer_keys(App &a)
 void panel_keyboard(App &a)
 {
     ImGui::Begin("Keyboard");
-    if (!a.kit.loaded) {
+    if (!app_model(a)) {
         ImGui::TextDisabled("Open a kit to play.");
         ImGui::End();
         return;
@@ -58,8 +58,8 @@ void panel_keyboard(App &a)
     ImGui::SetNextItemWidth(130);
     if (ImGui::SliderInt("Channel", &ch, 1, 16)) app_select_channel(a, ch - 1);
     ImGui::SameLine();
-    const PatchInfo *pi = a.sel_patch >= 0 && a.sel_patch < (int)a.kit.patch.size() ? &a.kit.patch[a.sel_patch] : nullptr;
-    ImGui::Text("Patch %d  %s  %s", a.sel_patch, pi ? patch_type_name(pi->type) : "", pi ? pi->name.c_str() : "");
+    const gems_patch &pt = app_model(a)->patch[a.sel_patch];
+    ImGui::Text("Patch %d  %s  %s", a.sel_patch, patch_type_name(pt.type), pt.name);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(100);
     int oct = a.octave;

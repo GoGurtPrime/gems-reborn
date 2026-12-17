@@ -62,21 +62,41 @@ Output is 16-bit stereo at 53,267 Hz, the YM2612's own rate.
 ## The application
 
 ```
-build\gems.exe                      reopens the last folder
-build\gems.exe C:\path\to\genesis-gems
+build\gems.exe                      reopens the last project
+build\gems.exe C:\path\to\project.MOD
 ```
 
-File > Open takes the kit folder, or any folder holding `PBANK.ASM`, `MBANK.ASM`,
-`SBANK.ASM` and `DBANK.ASM` (a kit root is read from `SHIP/MUSIC`; the driver
-comes from `GEMS/Z80.ASM`). The folder and the device choices are remembered in
-`%APPDATA%\gems-reborn\settings.ini`; the window layout in `layout.ini` beside it.
+A project is what the DOS GEMS editor made: a `.MOD`, the four `.BNK` banks, a `SEQn`
+file per sequence and the sample files (`docs/FORMATS.md`). File > Open takes a `.MOD`,
+a project folder, a folder of exported banks (`PBANK.ASM` and the others, read through
+`gems_unpack`, names taken from the comments), or the kit root (it opens `SHIP/MUSIC`).
+The driver (`GEMS/Z80.ASM`) is found near the project or in the kit folder remembered from an
+earlier run. Settings are in `%APPDATA%\gems-reborn\settings.ini`, the window layout in `layout.ini`.
 
-- **Transport**: sequence list (names from `SBANK.INC`), play, stop, pause/resume, stop all, tempo, volume.
-- **Patches**: number, type and name (names from the comments in `PBANK.ASM`). Selecting one sends a program change on the keyboard's channel.
-- **Keyboard**: click or drag on the piano, or play the computer keyboard (Z S X D C V G B H N J M for the lower row, Q 2 W 3 E R 5 T 6 Y 7 U for the upper; Octave sets where Z lands, note 60 is C4). Channel 1-16, sustain, a bend slider that springs back (+-2 semitones).
-- **MIDI**: choose an input in Audio and MIDI. Note on/off, program change, pitch bend, and the manual's controllers: 16 tempo (value + 40 bpm), 19 priority, 64 sustain, 68 modulator trigger, 80 modulator, 82 start sequence; 120 and 123 release held notes. The channel can follow the message or be forced.
-- **Meters**: output level, oscilloscope, FM 1-6 / PSG 1-3 / noise / DAC activity, read from what the driver writes to the chips.
-- Patch, envelope, sample and sequence editors are docked placeholders marked "coming in phase 2". View has dark and light themes and a layout reset.
+- **File**: New, Open, Save (to the project's own folder, DOS-compatible files, never without
+  you asking; the first time a file is overwritten the original is kept beside it as `NAME.bak`),
+  Save As, Export banks (the `.ASM` files a game build uses). The title bar shows `*` for unsaved
+  edits and Save/Discard/Cancel is asked before New, Open or closing the window throws them away.
+- **Edit**: Undo and Redo (Ctrl+Z, Ctrl+Y) for every edit; a slider drag is one step. Each edit
+  repacks the banks and hands them to the running driver, so the next note uses it (about 0.07 ms for SHIP).
+- **Transport**: the project's sequences, play, stop, pause/resume, stop all, tempo, volume.
+- **Patches**: all 128 slots with type and name. New (FM, PSG tone, PSG noise, sample),
+  Duplicate, Copy, Paste, Clear, Up/Down (a patch's slot number is what sequences use).
+- **Patch Editor**: FM (algorithm diagram, feedback, LFO, AMS/PMS, panning, channel 3 mode and its
+  frequencies, and per operator every rate and level, multiple, detune, rate scaling, AM and enable, with a
+  drawn envelope you can drag), PSG tone and noise (drawn envelope, noise type and divide), and digital
+  patches (which sample the note picks). Hover a control for its range and the register and raw byte it
+  maps to; "Raw bytes" shows them all. Test note (button or the backslash key), A/B against the patch as
+  it was when selected, Revert.
+- **Keyboard**: click or drag on the piano, or play the computer keyboard (Z S X D C V G B H N J M for
+  the lower row, Q 2 W 3 E R 5 T 6 Y 7 U for the upper; Octave sets where Z lands, MIDI note 60 is C4).
+  Channel 1-16, sustain, a bend slider that springs back (+-2 semitones).
+- **MIDI**: choose an input in Audio and MIDI. Note on/off, program change, pitch bend, and the manual's
+  controllers: 16 tempo (value + 40 bpm), 19 priority, 64 sustain, 68 modulator trigger, 80 modulator,
+  82 start sequence; 120 and 123 release held notes. The channel can follow the message or be forced.
+- **Meters**: output level, oscilloscope, FM 1-6 / PSG 1-3 / noise / DAC activity.
+- The envelope, sample and sequence editors are docked placeholders. `app/README.md` says how a
+  panel reads the model, makes an undoable edit, pushes banks and auditions.
 
 Audio goes out through WASAPI in shared mode, event driven, on the device's
 smallest period where the driver allows it (Windows 10 and later). The machine
@@ -92,10 +112,12 @@ default); without it, it writes the WAV as before.
 build\gems.exe --selftest C:\path\to\genesis-gems --shot out\shot.png [--light]
 ```
 
-opens the window, plays keyboard notes, MIDI messages, sequence 0, a sample and
-a live bank replacement at low volume for about 3.5 seconds, saves the window's
-own back buffer as a PNG, prints measurements and exits 0 only if audio flowed.
-It does not touch your settings.
+opens SHIP as a project and checks that its packed banks equal the kit's exports, that saving, undo and
+reloading are exact, and that an edit changes what the driver writes to the chip; it also plays keyboard
+notes, MIDI, a sequence and a sample at low volume for about 4 seconds, writes the window's own back
+buffer to `shot_fm.png`, `shot_psg.png`, `shot_noise.png` and `shot.png` beside the path given,
+prints measurements and exits 0 only if every check passed. It works on copies under `out\` and does not touch
+your settings.
 
 ## Checks
 

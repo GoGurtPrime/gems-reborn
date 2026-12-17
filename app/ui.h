@@ -10,6 +10,8 @@ void panel_patches(App &a);                     // panels/patches.cpp
 void panel_keyboard(App &a);                    // panels/keyboard.cpp
 void panel_meters(App &a);                      // panels/meters.cpp
 void panel_devices(App &a);                     // panels/devices.cpp
-void panel_editor_placeholders(App &a);         // panels/placeholders.cpp: the four phase-2 editors
+void panel_patch_editor(App &a);                // panels/patch_editor.cpp
+void panel_editor_placeholders(App &a);         // panels/placeholders.cpp: the editors still to come
 
-bool pick_folder(std::string &out);             // native folder dialog
+bool pick_folder(std::string &out, const wchar_t *title = L"Choose a folder");   // native dialogs (app.cpp)
+bool pick_mod_file(std::string &out);

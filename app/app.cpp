@@ -68,6 +68,22 @@ std::string note_name(int n)
     return b;
 }
 
+const char *patch_type_name(int type)
+{
+    switch (type) {
+    case GEMS_PATCH_FM: return "FM";
+    case GEMS_PATCH_DIGITAL: return "Sample";
+    case GEMS_PATCH_PSG_TONE: return "PSG tone";
+    case GEMS_PATCH_PSG_NOISE: return "PSG noise";
+    default: return "Unused";
+    }
+}
+
+std::string patch_display_name(const gems_patch &p)
+{
+    return std::string(p.name, strnlen(p.name, sizeof p.name));
+}
+
 // ---- lifecycle ----
 
 bool app_init(App &a, bool test_mode)
@@ -94,6 +110,7 @@ void app_shutdown(App &a)
         engine_destroy(a.eng);
         a.eng = nullptr;
     }
+    if (a.proj.model) { gems_model_free(a.proj.model); a.proj.model = nullptr; a.proj.open = false; }
 }
 
 void app_refresh_devices(App &a)
@@ -109,57 +126,6 @@ void app_refresh_devices(App &a)
     int m = midi_list_devices(names, 16);
     a.midi_names.clear();
     for (int i = 0; i < m; i++) a.midi_names.push_back(names[i]);
-}
-
-bool app_open_kit(App &a, const std::string &folder)
-{
-    Kit k;
-    std::string err;
-    if (!kit_load(k, folder, a.settings.driver_dir, err)) {
-        a.message = err;
-        return false;
-    }
-    app_all_notes_off(a);
-    if (a.midi) { midi_close(a.midi); a.midi = nullptr; }
-    if (a.eng) { engine_destroy(a.eng); a.eng = nullptr; }
-    a.kit = std::move(k);
-    a.playing_seq = -1;
-    a.paused = false;
-    a.sel_seq = 0;
-    a.sel_patch = 0;
-
-    gems_banks b = {};
-    b.z80 = a.kit.z80.data();             b.z80_len = a.kit.z80.size();
-    b.patches = a.kit.patches.data();     b.patches_len = a.kit.patches.size();
-    b.envelopes = a.kit.envelopes.data(); b.envelopes_len = a.kit.envelopes.size();
-    b.sequences = a.kit.sequences.data(); b.sequences_len = a.kit.sequences.size();
-    b.samples = a.kit.samples.data();     b.samples_len = a.kit.samples.size();
-    a.eng = engine_create(&b);
-    if (!a.eng) {
-        a.message = "could not set up the machine (driver image too large?)";
-        a.kit.loaded = false;
-        return false;
-    }
-    a.router.e = a.eng;
-    a.router.channel_override = a.midi_channel;
-    engine_set_volume(a.eng, a.settings.volume);
-
-    a.settings.last_folder = folder;
-    // a kit root (the place with GEMS/Z80.ASM) is worth remembering for banks opened later
-    if (a.kit.driver_path.size() > 13) {
-        std::string d = a.kit.driver_path;
-        size_t pos = d.rfind("/GEMS/Z80.ASM");
-        if (pos != std::string::npos) a.settings.driver_dir = d.substr(0, pos);
-    }
-    a.settings.save();
-    a.message = "opened " + a.kit.bank_dir;
-    app_start_audio(a);
-    if (a.eng && !a.kit.patch.empty())
-        app_select_patch(a, 0);
-    if (!a.settings.midi_device.empty())
-        for (size_t i = 0; i < a.midi_names.size(); i++)
-            if (a.midi_names[i] == a.settings.midi_device) { app_open_midi(a, (int)i); break; }
-    return true;
 }
 
 bool app_start_audio(App &a)
@@ -247,7 +213,12 @@ void app_set_volume(App &a, float v)
 
 void app_select_patch(App &a, int patch)
 {
+    app_ab_release(a);
     a.sel_patch = patch;
+    if (gems_model *m = app_model(a); m && patch >= 0 && patch < GEMS_SLOTS) {
+        a.ab_slot = patch;
+        a.ab_original = m->patch[patch];
+    }
     if (a.eng) engine_prog_change(a.eng, a.channel, patch);
 }
 
@@ -261,15 +232,17 @@ void app_select_channel(App &a, int channel)
 void app_note_on(App &a, int note)
 {
     if (!a.eng || note < 0 || note > 127) return;
+    if (note < 12 || note > 107) return;                    // the chips cover C0-B7
     a.note_down[note] = true;
-    engine_note_on(a.eng, a.channel, note);
+    engine_note_on(a.eng, a.channel, note - 12);
 }
 
 void app_note_off(App &a, int note)
 {
     if (!a.eng || note < 0 || note > 127) return;
+    if (note < 12 || note > 107) return;
     a.note_down[note] = false;
-    engine_note_off(a.eng, a.channel, note);
+    engine_note_off(a.eng, a.channel, note - 12);
 }
 
 void app_all_notes_off(App &a)
@@ -315,7 +288,7 @@ void app_update_meters(App &a, float dt)
 // ---- native folder dialog ----
 
 #include "ui.h"
-bool pick_folder(std::string &out)
+static bool run_dialog(bool folders, const wchar_t *title, std::string &out)
 {
     IFileOpenDialog *dlg = nullptr;
     bool ok = false;
@@ -323,8 +296,12 @@ bool pick_folder(std::string &out)
         return false;
     DWORD opts = 0;
     dlg->GetOptions(&opts);
-    dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    dlg->SetTitle(L"Open a GEMS kit or bank folder");
+    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | (folders ? FOS_PICKFOLDERS : 0));
+    dlg->SetTitle(title);
+    if (!folders) {
+        COMDLG_FILTERSPEC f[] = { { L"GEMS modules (*.MOD)", L"*.MOD" }, { L"All files", L"*.*" } };
+        dlg->SetFileTypes(2, f);
+    }
     if (SUCCEEDED(dlg->Show(nullptr))) {
         IShellItem *item = nullptr;
         if (SUCCEEDED(dlg->GetResult(&item))) {
@@ -344,3 +321,6 @@ bool pick_folder(std::string &out)
     dlg->Release();
     return ok;
 }
+
+bool pick_folder(std::string &out, const wchar_t *title) { return run_dialog(true, title, out); }
+bool pick_mod_file(std::string &out) { return run_dialog(false, L"Open a GEMS project (.MOD)", out); }

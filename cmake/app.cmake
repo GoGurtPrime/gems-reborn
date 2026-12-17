@@ -28,11 +28,13 @@ add_library(imgui STATIC
   third_party/imgui/backends/imgui_impl_win32.cpp third_party/imgui/backends/imgui_impl_dx11.cpp)
 target_include_directories(imgui PUBLIC third_party/imgui)
 
+# One .cpp per panel: dropping a new file into app/panels/ is enough (re-run cmake).
+file(GLOB GEMS_PANELS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/app/panels/*.cpp)
 add_executable(gems
-  app/main.cpp app/app.cpp app/kit.cpp app/png.cpp app/selftest.cpp app/theme.cpp app/ui.cpp
-  app/panels/transport.cpp app/panels/patches.cpp app/panels/keyboard.cpp
-  app/panels/meters.cpp app/panels/devices.cpp app/panels/placeholders.cpp)
-target_link_libraries(gems PRIVATE gemswin imgui d3d11 dxgi shell32 ole32 dwmapi)
+  app/main.cpp app/app.cpp app/project.cpp app/kit.cpp app/png.cpp app/selftest.cpp app/theme.cpp app/ui.cpp
+  ${GEMS_PANELS})
+target_include_directories(gems PRIVATE app)
+target_link_libraries(gems PRIVATE gemswin gemsformats imgui d3d11 dxgi shell32 ole32 dwmapi)
 if(MSVC)
   target_compile_options(gems PRIVATE /utf-8)
 endif()
