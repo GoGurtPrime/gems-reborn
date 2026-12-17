@@ -1,0 +1,7 @@
+build/
+out/
+*.wav
+# Sega's GEMS kit is loaded from the user's own copy and never stored here
+*.BNK
+Z80.ASM
+GEMS.EXE
