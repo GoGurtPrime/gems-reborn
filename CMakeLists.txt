@@ -26,3 +26,7 @@ if(GEMS_KIT)
   enable_testing()
   add_test(NAME ship COMMAND test_ship ${GEMS_KIT})
 endif()
+
+# Each part of the project keeps its targets in its own file.
+include(cmake/formats.cmake OPTIONAL)   # bank and editor file formats
+include(cmake/app.cmake OPTIONAL)       # the Windows application
