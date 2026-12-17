@@ -6,12 +6,17 @@ sound driver.
 GEMS for DOS needed a Genesis on a development board and an MPU-401 card to
 make a sound. This project runs the original, unmodified GEMS 2.5 Z80 driver
 inside an emulated Genesis sound system, so the same banks play on an ordinary
-PC with nothing attached. The editor on top of it is still to be written.
+PC with nothing attached. The editor on top of it is still to be written; the
+Windows application shell around it (live sound, MIDI, a keyboard, meters) is
+there.
 
-**Status: first proof of concept.** The driver boots, takes the same commands
-a game sends it, and plays the SHIP example's music, FM sound effects, PSG
-noise and digital sample to a WAV file. There is no editor, no live audio and
-no MIDI input yet.
+**Status: proof of concept plus an application shell.** The driver boots, takes
+the same commands a game sends it, and plays the SHIP example's music, FM sound
+effects, PSG noise and digital sample, to a WAV file or live through the
+Windows audio device. The `gems` application opens a kit, plays its sequences,
+and plays patches from an on-screen keyboard, the computer keyboard or a MIDI
+keyboard. The patch, envelope, sample and sequence editors are placeholder
+panels.
 
 ## You need your own copy of the GEMS kit
 
@@ -33,7 +38,10 @@ Anywhere else:
 cmake -S . -B build && cmake --build build
 ```
 
-The core is plain C99 with no platform calls.
+The core is plain C99 with no platform calls. On Windows the same build also
+produces `gems.exe` (the application, Dear ImGui with Direct3D 11) and the live
+audio and MIDI code in `platform/win/`. Dear ImGui is in `third_party/imgui/`
+(the docking branch, v1.93.1).
 
 ## Try it
 
@@ -51,10 +59,49 @@ build\gemsplay --gems C:\path\to\genesis-gems --song -1 --note 15:18:48 --second
 
 Output is 16-bit stereo at 53,267 Hz, the YM2612's own rate.
 
+## The application
+
+```
+build\gems.exe                      reopens the last folder
+build\gems.exe C:\path\to\genesis-gems
+```
+
+File > Open takes the kit folder, or any folder holding `PBANK.ASM`, `MBANK.ASM`,
+`SBANK.ASM` and `DBANK.ASM` (a kit root is read from `SHIP/MUSIC`; the driver
+comes from `GEMS/Z80.ASM`). The folder and the device choices are remembered in
+`%APPDATA%\gems-reborn\settings.ini`; the window layout in `layout.ini` beside it.
+
+- **Transport**: sequence list (names from `SBANK.INC`), play, stop, pause/resume, stop all, tempo, volume.
+- **Patches**: number, type and name (names from the comments in `PBANK.ASM`). Selecting one sends a program change on the keyboard's channel.
+- **Keyboard**: click or drag on the piano, or play the computer keyboard (Z S X D C V G B H N J M for the lower row, Q 2 W 3 E R 5 T 6 Y 7 U for the upper; Octave sets where Z lands, note 60 is C4). Channel 1-16, sustain, a bend slider that springs back (+-2 semitones).
+- **MIDI**: choose an input in Audio and MIDI. Note on/off, program change, pitch bend, and the manual's controllers: 16 tempo (value + 40 bpm), 19 priority, 64 sustain, 68 modulator trigger, 80 modulator, 82 start sequence; 120 and 123 release held notes. The channel can follow the message or be forced.
+- **Meters**: output level, oscilloscope, FM 1-6 / PSG 1-3 / noise / DAC activity, read from what the driver writes to the chips.
+- Patch, envelope, sample and sequence editors are docked placeholders marked "coming in phase 2". View has dark and light themes and a layout reset.
+
+Audio goes out through WASAPI in shared mode, event driven, on the device's
+smallest period where the driver allows it (Windows 10 and later). The machine
+runs at 53,267 Hz and is resampled to the device rate with a windowed-sinc
+filter. One audio thread owns the machine; the UI and MIDI threads only queue
+commands for it (see `platform/win/engine.h`). The status bar shows the queued
+latency and the underrun count.
+
+`gemsplay --play` does the same from the command line (`--volume 0.5` by
+default); without it, it writes the WAV as before.
+
+```
+build\gems.exe --selftest C:\path\to\genesis-gems --shot out\shot.png [--light]
+```
+
+opens the window, plays keyboard notes, MIDI messages, sequence 0, a sample and
+a live bank replacement at low volume for about 3.5 seconds, saves the window's
+own back buffer as a PNG, prints measurements and exits 0 only if audio flowed.
+It does not touch your settings.
+
 ## Checks
 
 ```
 build\test_ship C:\path\to\genesis-gems
+build\test_live C:\path\to\genesis-gems      resampler, live bank replacement, chip-state accessors
 ```
 
 | Check | Result |
@@ -79,9 +126,12 @@ untested because SHIP's is empty.
 core/gems.c      the machine: Z80 + 8 KB RAM, YM2612, PSG, bank register,
                  a window onto "68000 space" holding the four banks, and
                  the command queue calls from GEMS.A (start song, note on...)
-core/psg.c       SN76489
+core/psg.c       SN76489 (`gems_set_bank` swaps a bank while the driver runs; each bank
+                 has a fixed region of 68000 space, see gems.h)
 core/dcb.c       reads bytes out of dc.b assembler files
 tools/gemsplay.c command-line player
+platform/win/    live audio (WASAPI), resampler, MIDI input
+app/             the application: state (app.h), one file per panel (panels/)
 tests/           checks against the SHIP example
 third_party/     Z80 and YM2612 emulators (see third_party/README.md)
 ```
@@ -91,7 +141,7 @@ it GEMS commands, pull audio out.
 
 ## Next
 
-1. Live audio out and MIDI in on Windows, so a keyboard plays patches.
+1. Done in the shell: live audio out, MIDI in, keyboard, meters.
 2. Read the editor's own files (`PATCH.BNK`, `ENVELOPE.BNK`, `SEQUENCE.BNK`,
    `SAMPLE.BNK`, `.MOD`), not only the exported `dc.b` banks.
 3. The editor: patch, envelope, sample and sequence editing, exporting banks

@@ -7,5 +7,5 @@ if not exist "%VCVARS%" (
   exit /b 1
 )
 call "%VCVARS%" >nul || exit /b 1
-cmake -S "%~dp0." -B "%~dp0build" -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_BUILD_TYPE=Release || exit /b 1
+cmake -S "%~dp0." -B "%~dp0build" -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release || exit /b 1
 cmake --build "%~dp0build" || exit /b 1

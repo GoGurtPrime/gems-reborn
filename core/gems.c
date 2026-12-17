@@ -24,7 +24,12 @@
 #define MCLK_INT_HELD 3420      /* the interrupt line is held for one scan line */
 
 #define Z80_RAM_SIZE  0x2000
-#define ROM_BASE      0x010000L /* where the banks sit in "68000 space" */
+/* Where each bank sits in "68000 space".  The regions are fixed and larger
+ * than any bank a Genesis cartridge would carry, so a bank can be replaced by
+ * a bigger one while the driver runs without the pointers it was given at
+ * start-up (gemsinit) going stale. */
+static const uint32_t bank_base[GEMS_NBANKS] = { 0x010000, 0x050000, 0x090000, 0x200000 };
+static const uint32_t bank_cap[GEMS_NBANKS]  = { GEMS_PATCH_MAX, GEMS_ENV_MAX, GEMS_SEQ_MAX, GEMS_SAMPLE_MAX };
 
 #define CMD_WPTR      0x0036    /* driver's command queue: write index */
 #define CMD_RPTR      0x0037    /*                         read index  */
@@ -45,10 +50,14 @@ struct gems {
     psg       sn;
 
     uint8_t   ram[Z80_RAM_SIZE];
-    uint8_t  *rom;              /* banks, addressed from ROM_BASE */
-    size_t    rom_len;
+    uint8_t  *bank_data[GEMS_NBANKS];   /* each bank_cap bytes, zero padded */
+    size_t    bank_len[GEMS_NBANKS];
     uint32_t  bank;             /* 9-bit bank register: 68k address bits 15..23 */
     uint8_t   ym_addr0;         /* last address written to YM part 1 */
+    uint8_t   ym_addr1;         /* ... and part 2 */
+    uint8_t   ym_reg[2][256];   /* last value written to each YM register */
+    uint8_t   fm_keyops[6];     /* operators keyed on, per FM channel 0-5 */
+    unsigned long fm_keyons[6]; /* key-on events so far */
 
     long      ym_debt;          /* master clocks owed to each device */
     long      psg_debt;
@@ -79,8 +88,10 @@ static uint8_t mem_read(void *ud, uint16_t a)
         return OPN2_Read(&g->ym, a & 3);
     if (a >= 0x8000) {
         uint32_t addr = (g->bank << 15) | (a & 0x7FFF);
-        if (addr >= ROM_BASE && addr - ROM_BASE < g->rom_len)
-            return g->rom[addr - ROM_BASE];
+        int i;
+        for (i = 0; i < GEMS_NBANKS; i++)
+            if (addr >= bank_base[i] && addr - bank_base[i] < bank_cap[i])
+                return g->bank_data[i][addr - bank_base[i]];
     }
     return 0xFF;
 }
@@ -92,12 +103,28 @@ static void mem_write(void *ud, uint16_t a, uint8_t v)
         g->ram[a & (Z80_RAM_SIZE - 1)] = v;
     } else if (a < 0x6000) {
         OPN2_Write(&g->ym, a & 3, v);
-        if ((a & 3) == 0) {
-            g->ym_addr0 = v;
-        } else {
+        switch (a & 3) {
+        case 0: g->ym_addr0 = v; break;
+        case 2: g->ym_addr1 = v; break;
+        case 1:
             g->fm_writes++;
-            if ((a & 3) == 1 && g->ym_addr0 == 0x2A)
+            g->ym_reg[0][g->ym_addr0] = v;
+            if (g->ym_addr0 == 0x2A)
                 g->dac_writes++;
+            else if (g->ym_addr0 == 0x28) {         /* key on/off */
+                int c = v & 7;
+                if (c != 3 && c != 7) {
+                    c = c > 3 ? c - 1 : c;
+                    if ((v >> 4) && !g->fm_keyops[c])
+                        g->fm_keyons[c]++;
+                    g->fm_keyops[c] = (uint8_t)(v >> 4);
+                }
+            }
+            break;
+        case 3:
+            g->fm_writes++;
+            g->ym_reg[1][g->ym_addr1] = v;
+            break;
         }
     } else if (a < 0x6100) {
         /* serial bank register: nine writes, least significant bit first */
@@ -179,8 +206,8 @@ void gems_pitch_bend(gems *g, int ch, int bend)
 gems *gems_create(const gems_banks *b)
 {
     gems *g;
-    size_t off[4], len[4], total = 0;
-    const uint8_t *src[4];
+    const uint8_t *src[GEMS_NBANKS];
+    size_t len[GEMS_NBANKS];
     int i;
 
     if (!b || !b->z80 || b->z80_len == 0 || b->z80_len > Z80_RAM_SIZE)
@@ -190,23 +217,24 @@ gems *gems_create(const gems_banks *b)
     src[1] = b->envelopes; len[1] = b->envelopes_len;
     src[2] = b->sequences; len[2] = b->sequences_len;
     src[3] = b->samples;   len[3] = b->samples_len;
-    for (i = 0; i < 4; i++) {
-        off[i] = total;
-        total += (len[i] + 1) & ~(size_t)1;         /* word aligned, as the assembler would */
-    }
+    for (i = 0; i < GEMS_NBANKS; i++)
+        if (src[i] && len[i] > bank_cap[i])
+            return NULL;
 
     g = (gems *)calloc(1, sizeof *g);
     if (!g)
         return NULL;
-    g->rom_len = total ? total : 2;
-    g->rom = (uint8_t *)calloc(1, g->rom_len);
-    if (!g->rom) {
-        free(g);
-        return NULL;
+    for (i = 0; i < GEMS_NBANKS; i++) {
+        g->bank_data[i] = (uint8_t *)calloc(1, bank_cap[i]);
+        if (!g->bank_data[i]) {
+            gems_destroy(g);
+            return NULL;
+        }
+        if (src[i] && len[i]) {
+            memcpy(g->bank_data[i], src[i], len[i]);
+            g->bank_len[i] = len[i];
+        }
     }
-    for (i = 0; i < 4; i++)
-        if (src[i] && len[i])
-            memcpy(g->rom + off[i], src[i], len[i]);
 
     memcpy(g->ram, b->z80, b->z80_len);             /* gemsloadz80 */
 
@@ -222,17 +250,87 @@ gems *gems_create(const gems_banks *b)
     g->cpu.port_out = port_out;
 
     cmd(g, 11);                                     /* gemsinit: the four bank pointers */
-    for (i = 0; i < 4; i++)
-        put_ptr(g, (uint32_t)(ROM_BASE + off[i]));
+    for (i = 0; i < GEMS_NBANKS; i++)
+        put_ptr(g, bank_base[i]);
     return g;
 }
 
 void gems_destroy(gems *g)
 {
+    int i;
     if (!g)
         return;
-    free(g->rom);
+    for (i = 0; i < GEMS_NBANKS; i++)
+        free(g->bank_data[i]);
     free(g);
+}
+
+/* Patch n of a patch bank: its bytes, or NULL if the bank has no such patch.
+ * The bank starts with a table of 16-bit offsets, one per patch; the first
+ * offset is also the size of the table. */
+static const uint8_t *patch_at(const uint8_t *bank, size_t len, int n, size_t *plen)
+{
+    size_t off, count;
+    if (len < 2)
+        return NULL;
+    count = (size_t)(bank[0] | (bank[1] << 8)) / 2;
+    if ((size_t)n >= count || (size_t)n * 2 + 1 >= len)
+        return NULL;
+    off = (size_t)(bank[n * 2] | (bank[n * 2 + 1] << 8));
+    if (off >= len)
+        return NULL;
+    *plen = len - off < 39 ? len - off : 39;
+    return bank + off;
+}
+
+int gems_set_bank(gems *g, gems_bank_id which, const uint8_t *data, size_t len)
+{
+    uint8_t *old = NULL;
+    size_t oldlen;
+    int n;
+
+    if (!g || (int)which < 0 || (int)which >= GEMS_NBANKS || len > bank_cap[which] || (len && !data))
+        return -1;
+
+    oldlen = g->bank_len[which];
+    if (which == GEMS_BANK_PATCHES && oldlen) {
+        old = (uint8_t *)malloc(oldlen);
+        if (old)
+            memcpy(old, g->bank_data[which], oldlen);
+    }
+    memset(g->bank_data[which], 0, bank_cap[which]);
+    if (len)
+        memcpy(g->bank_data[which], data, len);
+    g->bank_len[which] = len;
+
+    if (which == GEMS_BANK_PATCHES) {
+        /* The driver keeps a private copy of a patch for every channel that
+         * has selected it (program change copies it from the bank).  Command
+         * 3, "patch update" (cmdpupdate -> PATCHLOAD in Z80.ASM), makes it
+         * copy the patch again for every channel using patch N.  Ask for it
+         * for each patch whose bytes changed; notes already sounding keep
+         * the old registers until they are struck again. */
+        for (n = 0; n < 256; n++) {
+            size_t la = 0, lb = 0;
+            const uint8_t *a = old ? patch_at(old, oldlen, n, &la) : NULL;
+            const uint8_t *b = patch_at(g->bank_data[which], len, n, &lb);
+            if (!a && !b)
+                continue;
+            if (!a || !b || la != lb || memcmp(a, b, la))
+                cmd1(g, 3, n);
+        }
+    }
+    free(old);
+    return 0;
+}
+
+const uint8_t *gems_bank(const gems *g, gems_bank_id which, size_t *len)
+{
+    if (!g || (int)which < 0 || (int)which >= GEMS_NBANKS)
+        return NULL;
+    if (len)
+        *len = g->bank_len[which];
+    return g->bank_data[which];
 }
 
 /* ---- running ---- */
@@ -307,3 +405,18 @@ const uint8_t *gems_z80_ram(const gems *g)   { return g->ram; }
 unsigned long gems_fm_writes(const gems *g)  { return g->fm_writes; }
 unsigned long gems_psg_writes(const gems *g) { return g->psg_writes; }
 unsigned long gems_dac_writes(const gems *g) { return g->dac_writes; }
+
+int gems_fm_key(const gems *g, int ch)        { return ch >= 0 && ch < 6 ? g->fm_keyops[ch] : 0; }
+unsigned long gems_fm_keyons(const gems *g, int ch) { return ch >= 0 && ch < 6 ? g->fm_keyons[ch] : 0; }
+int gems_fm_reg(const gems *g, int part, int reg)   { return g->ym_reg[part & 1][reg & 255]; }
+int gems_fm_freq(const gems *g, int ch)
+{
+    /* registers A0/A4 of the channel: block (3 bits) and f-number (11 bits) */
+    int part = ch >= 3, c = ch % 3;
+    if (ch < 0 || ch > 5)
+        return 0;
+    return ((g->ym_reg[part][0xA4 + c] & 0x3F) << 8) | g->ym_reg[part][0xA0 + c];
+}
+int gems_dac_enabled(const gems *g)           { return (g->ym_reg[0][0x2B] & 0x80) != 0; }
+int gems_psg_period(const gems *g, int ch)    { return ch >= 0 && ch < 4 ? g->sn.period[ch] : 0; }
+int gems_psg_attenuation(const gems *g, int ch) { return ch >= 0 && ch < 4 ? g->sn.atten[ch] : 15; }

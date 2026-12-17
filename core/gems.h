@@ -26,6 +26,18 @@ extern "C" {
 
 typedef struct gems gems;
 
+/* The four banks.  Each has its own fixed region of the 24-bit "68000
+ * space", so a bank can be replaced by a larger one at any time as long as
+ * it fits the capacity below. */
+typedef enum gems_bank {
+    GEMS_BANK_PATCHES, GEMS_BANK_ENVELOPES, GEMS_BANK_SEQUENCES, GEMS_BANK_SAMPLES,
+    GEMS_NBANKS
+} gems_bank_id;
+#define GEMS_PATCH_MAX  0x040000u       /* 256 KB */
+#define GEMS_ENV_MAX    0x040000u       /* 256 KB */
+#define GEMS_SEQ_MAX    0x100000u       /*   1 MB */
+#define GEMS_SAMPLE_MAX 0x800000u       /*   8 MB */
+
 typedef struct gems_banks {
     const uint8_t *z80;      size_t z80_len;      /* driver image (Z80.ASM bytes) */
     const uint8_t *patches;  size_t patches_len;  /* PBANK */
@@ -62,6 +74,25 @@ void gems_pitch_bend(gems *g, int channel, int bend);   /* signed 8.8 semitones 
 void gems_set_env(gems *g, int channel, int envelope);
 void gems_retrig_env(gems *g, int channel, int on);
 void gems_sustain(gems *g, int channel, int on);
+
+/* Replaces a bank while the driver runs.  The data is copied.  Returns 0, or
+ * -1 if it is larger than the bank's capacity.  For the patch bank the driver
+ * is also told to reload every patch whose bytes changed (command 3) so
+ * channels using it pick up the edit at their next note.  Sequences, envelopes
+ * and samples are read from the bank as they play, so they just change.
+ * Call it from the thread that calls gems_render(). */
+int gems_set_bank(gems *g, gems_bank_id which, const uint8_t *data, size_t len);
+const uint8_t *gems_bank(const gems *g, gems_bank_id which, size_t *len);
+
+/* Read-only views of what the driver has done to the chips, for meters.
+ * They reflect writes the Z80 has made, in the render position reached so far. */
+int  gems_fm_key(const gems *g, int ch);              /* FM channel 0-5: operators keyed on (bit mask, 0 = off) */
+unsigned long gems_fm_keyons(const gems *g, int ch);  /* key-on events so far */
+int  gems_fm_freq(const gems *g, int ch);             /* block << 11 | f-number */
+int  gems_fm_reg(const gems *g, int part, int reg);   /* last value written to a YM2612 register */
+int  gems_dac_enabled(const gems *g);                 /* sample playback mode on (register 2B) */
+int  gems_psg_period(const gems *g, int ch);          /* tone 0-2: 10-bit divider; 3: noise control */
+int  gems_psg_attenuation(const gems *g, int ch);     /* 0 loudest .. 15 off */
 
 /* For tests and debugging. */
 const uint8_t *gems_z80_ram(const gems *g);            /* 8192 bytes */

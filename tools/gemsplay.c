@@ -3,7 +3,7 @@
  * the result to a WAV file.
  *
  *   gemsplay --gems DIR [--bank DIR] [--song N] [--note CH:PATCH:NOTE]
- *            [--seconds S] [--out FILE]
+ *            [--seconds S] [--out FILE] [--play [--volume V]]
  *
  * DIR is a copy of the GEMS 2.5 kit; the driver is read from DIR/GEMS/Z80.ASM
  * and the banks from DIR/SHIP/MUSIC unless --bank names another folder
@@ -15,6 +15,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef GEMSPLAY_LIVE
+#include <windows.h>
+#include "../platform/win/engine.h"
+#endif
 
 static uint8_t *load(const char *dir, const char *name, size_t *len)
 {
@@ -52,13 +57,18 @@ static void usage(void)
 {
     fprintf(stderr,
         "usage: gemsplay --gems DIR [--bank DIR] [--song N] [--note CH:PATCH:NOTE]\n"
-        "                [--seconds S] [--out FILE]\n"
+        "                [--seconds S] [--out FILE] [--play [--volume V]]\n"
         "  --gems DIR     the GEMS 2.5 kit (driver read from DIR/GEMS/Z80.ASM)\n"
         "  --bank DIR     folder with PBANK/MBANK/SBANK/DBANK.ASM (default DIR/SHIP/MUSIC)\n"
         "  --song N       sequence number to start (default 0; -1 for none)\n"
         "  --note C:P:N   also play one note: channel, patch number, note number\n"
         "  --seconds S    how long to record (default 30)\n"
-        "  --out FILE     WAV file to write (default gems.wav)\n");
+        "  --out FILE     WAV file to write (default gems.wav)\n"
+#ifdef GEMSPLAY_LIVE
+        "  --play         play through the default audio device instead of writing a WAV\n"
+        "  --volume V     playback level, 0 to 2 (default 0.5)\n"
+#endif
+        );
     exit(2);
 }
 
@@ -67,7 +77,8 @@ int main(int argc, char **argv)
     const char *kit = NULL, *bankdir = NULL, *out = "gems.wav";
     char z80dir[1024], defbank[1024];
     int song = 0, seconds = 30, i;
-    int note_ch = -1, note_patch = 0, note_num = 0;
+    int note_ch = -1, note_patch = 0, note_num = 0, play = 0;
+    double volume = 0.5;
     gems_banks b;
     gems *g;
     FILE *f;
@@ -90,6 +101,10 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a, "--seconds") && v) { seconds = atoi(v); i++; }
         else if (!strcmp(a, "--out") && v)     { out = v; i++; }
+#ifdef GEMSPLAY_LIVE
+        else if (!strcmp(a, "--play"))         { play = 1; }
+        else if (!strcmp(a, "--volume") && v)  { volume = atof(v); i++; }
+#endif
         else usage();
     }
     if (!kit || seconds <= 0 || song < -1 || song > 255)
@@ -109,6 +124,33 @@ int main(int argc, char **argv)
             (unsigned long)b.z80_len, (unsigned long)b.patches_len, (unsigned long)b.envelopes_len,
             (unsigned long)b.sequences_len, (unsigned long)b.samples_len);
 
+#ifdef GEMSPLAY_LIVE
+    if (play) {
+        engine *e = engine_create(&b);
+        engine_stats st;
+        int t;
+        if (!e || engine_start(e, NULL) != 0) {
+            fprintf(stderr, "gemsplay: cannot start audio: %s\n", e ? engine_error(e) : "out of memory");
+            return 1;
+        }
+        engine_set_volume(e, (float)volume);
+        if (song >= 0)
+            engine_start_song(e, song);
+        if (note_ch >= 0) {
+            engine_prog_change(e, note_ch, note_patch);
+            engine_note_on(e, note_ch, note_num);
+        }
+        for (t = 0; t < seconds * 10; t++)
+            Sleep(100);
+        engine_get_stats(e, &st);
+        fprintf(stderr, "played %d s on %s at %d Hz: buffer %.1f ms, %lu callbacks, %lu underruns\n",
+                seconds, st.device_name, st.device_rate, st.buffer_ms, st.callbacks, st.underruns);
+        engine_destroy(e);
+        return 0;
+    }
+#else
+    (void)play; (void)volume;
+#endif
     g = gems_create(&b);
     if (!g) {
         fprintf(stderr, "gemsplay: could not set up the machine (driver image too large?)\n");
