@@ -17,40 +17,5 @@ static bool coming(const char *title, const char *what)
 void panel_editor_placeholders(App &a)
 {
     (void)a;
-    if (coming("Envelope Editor", "Draw modulator envelopes (ENVELOPE.BNK) that sweep pitch, volume or other patch parameters.")) {
-        ImVec2 p = ImGui::GetCursorScreenPos(), s(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - 4);
-        if (s.y > 20) {
-            ImDrawList *dl = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(p, ImVec2(p.x + s.x, p.y + s.y), ImGui::GetColorU32(ImGuiCol_ChildBg), 3);
-            dl->AddLine(ImVec2(p.x + 10, p.y + s.y * 0.85f), ImVec2(p.x + s.x * 0.2f, p.y + s.y * 0.2f), IM_COL32(128, 128, 128, 90), 2);
-            dl->AddLine(ImVec2(p.x + s.x * 0.2f, p.y + s.y * 0.2f), ImVec2(p.x + s.x * 0.5f, p.y + s.y * 0.45f), IM_COL32(128, 128, 128, 90), 2);
-            dl->AddLine(ImVec2(p.x + s.x * 0.5f, p.y + s.y * 0.45f), ImVec2(p.x + s.x - 10, p.y + s.y * 0.85f), IM_COL32(128, 128, 128, 90), 2);
-        }
-        ImGui::End();
-    }
-    if (coming("Sample Editor", "Import, trim, loop and set the playback rate of digital samples (SAMPLE.BNK).")) {
-        ImVec2 p = ImGui::GetCursorScreenPos(), s(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - 4);
-        if (s.y > 20) {
-            ImDrawList *dl = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(p, ImVec2(p.x + s.x, p.y + s.y), ImGui::GetColorU32(ImGuiCol_ChildBg), 3);
-            for (int x = 10; x < (int)s.x - 10; x += 4) {
-                float h = (0.15f + 0.8f * (float)((x * 37) % 100) / 100.0f) * s.y * 0.4f * (1.0f - (float)x / s.x * 0.7f);
-                dl->AddLine(ImVec2(p.x + x, p.y + s.y / 2 - h), ImVec2(p.x + x, p.y + s.y / 2 + h), IM_COL32(128, 128, 128, 80));
-            }
-        }
-        ImGui::End();
-    }
-    if (coming("Sequence Editor", "Piano-roll and track editing for sequences (SEQUENCE.BNK), with import and export of standard MIDI files.")) {
-        ImVec2 p = ImGui::GetCursorScreenPos(), s(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - 4);
-        if (s.y > 20) {
-            ImDrawList *dl = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(p, ImVec2(p.x + s.x, p.y + s.y), ImGui::GetColorU32(ImGuiCol_ChildBg), 3);
-            for (int y = 0; y < 6; y++)
-                dl->AddLine(ImVec2(p.x, p.y + 8 + y * (s.y - 16) / 5), ImVec2(p.x + s.x, p.y + 8 + y * (s.y - 16) / 5), IM_COL32(128, 128, 128, 40));
-            for (int i = 0; i < 9; i++)
-                dl->AddRectFilled(ImVec2(p.x + 20 + i * s.x / 10, p.y + 12 + ((i * 7) % 5) * (s.y - 30) / 5),
-                                  ImVec2(p.x + 20 + i * s.x / 10 + s.x / 14, p.y + 24 + ((i * 7) % 5) * (s.y - 30) / 5), IM_COL32(128, 128, 128, 70), 2);
-        }
-        ImGui::End();
-    }
+    (void)&coming;      // every editor is real now (the sequence editor is panels/sequence_editor.cpp)
 }

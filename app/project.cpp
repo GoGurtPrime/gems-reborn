@@ -396,11 +396,21 @@ static bool do_save(App &a, const std::string &folder_in)
 
     int r = gems_save_project(m, folder.c_str());
     if (r < 0) { a.message = "save failed (code " + std::to_string(r) + ") in " + folder; return false; }
-    for (int i = 0; i < GEMS_SLOTS; i++) {          // sample files are not edited here; write any that are missing
+    for (int i = 0; i < GEMS_SLOTS; i++) {          // sample files: write any that are missing or that the Sample Editor changed
         const gems_sample &s = m->sample[i];
         if (!gems_sample_used(m, i) || !s.data) continue;
         std::string f = trimmed_name(s.file, sizeof s.file);
-        if (!f.empty() && !file_exists(folder + "/" + f)) gems_save_sample(m, i, (folder + "/" + f).c_str());
+        if (f.empty()) continue;
+        std::string path = folder + "/" + f;
+        bool write = !file_exists(path);
+        if (!write) {                               // an existing file is only replaced when its bytes differ (the original goes to .bak first)
+            size_t n = 0;
+            uint8_t *old = gems_read_file(path.c_str(), &n);
+            write = !old || n != s.data_len || (n && memcmp(old, s.data, n));
+            free(old);
+            if (write) backup_if_first(path);
+        }
+        if (write) gems_save_sample(m, i, path.c_str());
     }
     a.proj.dir = folder;
     a.proj.from_banks = false;

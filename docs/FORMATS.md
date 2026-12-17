@@ -80,10 +80,16 @@ type is not 99.
 | --- | --- | --- | --- |
 | 0 | 2 | Type: 0 pitch, 99 unused | inferred (the editor's export code) |
 | 2 | 28 | Name | confirmed (layout) |
-| 30 | 2 | Initial value, signed, in 1/256 semitone | inferred |
-| 32 | 80 | 20 segments of {word length, signed word slope}. The list ends at the first length of 0. | inferred |
+| 30 | 2 | Initial value, signed, in 1/256 semitone | **confirmed** by measuring the YM2612 (§3.2) |
+| 32 | 80 | 20 segments of {word length, signed word slope}. The list ends at the first length whose low byte is 0. | **confirmed**; the driver holds only 9 (§3.2) |
 
 SHIP's file holds old data in unused records. That data is kept.
+
+Measured against the driver (tests/test_envsample.c), the only change to the
+data layer was the last row: the exported list ends at a length whose low
+byte is 0 (a length of 256 packs as byte 0 and would end the list in the
+driver), so the editor does the same. Lengths above 255 are not available:
+the driver reads one byte.
 
 ### SEQUENCE.BNK
 
@@ -105,12 +111,12 @@ SHIP's file holds old data in unused records. That data is kept.
 | 0 | 24 | Name. Used unless it starts with `<Unused #` | confirmed |
 | 24 | 20 | Sample file name, in the project folder. SHIP's has a trailing space, which is trimmed when opening. | confirmed |
 | 44 | 2 | File length in bytes | confirmed |
-| 46 | 2 | Header length: bytes skipped at the start | confirmed (0 in SHIP); use inferred |
-| 48 | 2 | Loop start (sample index after the header) | inferred |
-| 50 | 2 | Loop end | inferred |
-| 52 | 2 | Trailer length: bytes ignored at the end | inferred |
-| 54 | 2 | Rate code 5-10 (5 = 10.4 kHz … 10 = 5.2 kHz) | confirmed (5 in SHIP, matching the manual's table) |
-| 56 | 2 | Flags (below) | bits 0-3 inferred; the rest unknown, kept |
+| 46 | 2 | Header length: bytes skipped at the start | confirmed (header and trailer reach the DAC as described, §3.4) |
+| 48 | 2 | Loop start (sample index after the header) | confirmed (loops of 128 bytes or more play as set) |
+| 50 | 2 | Loop end | confirmed |
+| 52 | 2 | Trailer length: bytes ignored at the end | confirmed |
+| 54 | 2 | Rate code 5-10. The DAC rate measured is 53267 / code Hz (5 = 10,653 Hz … 10 = 5,327 Hz); the manual's table says 10.4 … 5.2 kHz | confirmed (5 in SHIP) |
+| 56 | 2 | Flags (below) | bits 0-3 confirmed against the driver; the rest unknown, kept |
 
 The flags are:
 
@@ -120,7 +126,8 @@ The flags are:
 * bit 3: 4-bit packed, two samples per byte.
 
 The flag meanings come from the export code and from the driver's
-descriptor flags (§3.4). SHIP's only sample has flags 0.
+descriptor flags (§3.4), and were checked by capturing the DAC writes. SHIP's
+only sample has flags 0.
 
 Unused records hold uninitialized memory, which is kept.
 
@@ -240,10 +247,17 @@ Pitch modulators are laid out as:
 
 An unused slot below the last used one is `0,0,0`.
 
-**Inferred** (from the editor's code and the driver; no kit example):
+**Confirmed** by building modulators, attaching them to a held note in the
+emulated machine and reading the YM2612 frequency every millisecond
+(tests/test_envsample.c; the readings follow the curve to within one 60 Hz frame):
 
-* The driver copies a modulator into a 32-byte buffer, which allows 9 full segments. The editor allows 20 and does not check. A longer modulator would overrun the buffer.
-* The length is a byte in the bank but a word in the editor. Only the low byte is exported.
+* The initial value is applied at once, at note on (with retrigger on; otherwise when the modulator is set on a sounding note, at its next note on).
+* Each tick, the pitch moves by the slope of the current segment; a segment of length L applies its slope L times. 1/256 semitone units, so slope 96 over 10 ticks is +3.75 semitones.
+* After the last segment the next tick removes the whole modulator offset (the initial value too): the pitch jumps to the note's own.
+* A tick is 1/24 of a beat: the driver adds floor(bpm × 218 × 2 / 256) to an 8-bit-fraction counter every 60 Hz frame, so 20.9 ms at 120 bpm, 41.8 ms at 60, and on the effects time base (150 bpm) 1/60 s. Ticks are handled on frame boundaries, so the timing is good to about 17 ms.
+* The driver copies a modulator into a 32-byte buffer (4 buffers, one per running modulator), which allows **9 segments** (2 + 27 + terminator = 30 bytes). A 10th fills the buffer and the driver reads its terminator from the next buffer: the modulator runs on far too long (measured). The editor allows at most 9.
+* The length is a byte in the bank (1-255). The editor's word is exported as its low byte; a length whose low byte is 0 ends the list.
+* The manual limits the initial value to ±24576 (eight octaves). Only 4 modulators can run at once.
 
 ### 3.3 Sequences (SBANK)
 
@@ -309,13 +323,23 @@ Definitions and rules:
   * Signed samples have $80 added to each byte.
   * Packed samples take two file bytes a and b and store `(a >> 4) | (b & $F0)`.
 
-Status:
+Status: all four cases are **confirmed** against the driver (tests/test_envsample.c
+captures every byte written to the DAC register, with its Z80 cycle). The driver
+reads descriptor byte 0 as flags × 16 + rate: bit 4 looped, bit 5 clip, bit 6
+signed, bit 7 packed. What it does, measured:
 
-* The unlooped, unsigned, unpacked case is **confirmed**: SHIP's explosion.
-* The looped, signed and packed cases are **inferred** from the editor's export code. None is in the kit.
+* **Rate.** The DAC byte rate is 53267 / rate code Hz: 10,626 / 8,879 / 7,610 / 6,658 / 5,919 / 5,328 Hz for codes 5-10 (the manual's 10.4-5.2 kHz are nominal).
+* **Note to sample.** Driver note n plays sample n − 48 for n ≥ 48, otherwise n + 48.
+* **Signed.** The DAC gets file byte + $80, as the compiler's `$80` add implies.
+* **Packed.** For file bytes a, b the bank byte is `(a >> 4) | (b & $F0)` and the DAC gets `(a & $F0)` then `(b & $F0)`: 16 levels, two samples per bank byte. Loop points count bank bytes, and the bank holds half the file. With signed, $80 is added first. The DAC rate measured on the emulated machine was about 6% under the unpacked rate; not checked on hardware.
+* **Looped.** The driver plays bytes 0 to loop end once, then loop start to loop end again and again, with no gap. The 'bytes after loop end' (descriptor offset 10) is never read. After note off the driver stops at the end of the pass it is in (128-256 bytes later), so the part after the loop is never played (the manual's known bug). A loop must be 128 bytes or more: shorter ones (120 bytes: 0 of 100 start positions, 126: 67%) play wrongly.
+* **Clip** (bit 5). The sample stops at the first 128-byte block boundary after note off (measured 6 bytes after). Without it an unlooped sample ignores note off and plays to the end.
+* **The tail.** The driver loads a sample into a 128-byte FIFO in 128-byte blocks. The load of the last block (the last 1-128 bytes) ends the sample immediately, so an unlooped sample of T bytes sends about (J − 1) × 128 + 6..63 bytes, J = ceil(T/128) − 1: it loses the last 129-256. A sample of 128 bytes or fewer is never heard. A loop of 128+ bytes is not affected.
+
+**SHIP's explosion** is 6,112 bytes and sends 5,909: J = 47, so 46 × 128 = 5,888 plus a start latency of 21 bytes. This is the real driver's behaviour (it follows from the Z80 code, and any timing gives 5,888-5,951), not an emulator fault. Padding a sample with 256 bytes of silence puts the cut-off on the padding.
 
 Which sample a digital patch plays is set by the note. Samples 0-47 are
-notes C4-B7, and samples 48-95 are C0-B3 (**confirmed**, from the manual).
+notes C4-B7, and samples 48-95 are C0-B3 (**confirmed**, from the manual and by playing all of them).
 
 ## 4. Compiling a sequence
 

@@ -17,6 +17,7 @@ extern "C" {
 #include <windows.h>
 
 namespace fs = std::filesystem;
+void selftest_seq_tick(SelfTest &s, App &a, double dt);   // seq/selftest_seq.cpp
 
 namespace {
 
@@ -289,7 +290,8 @@ void selftest_tick(SelfTest &s, App &a, double dt)
     }
     if (at(19, 3.2)) s.shot_req = s.out_dir + "/shot_noise.png";
     if (s.step == 20 && s.shots.size() >= 3) { s.step++; s.shot_req = s.out_dir + "/shot.png"; app_select_patch(a, 1); s.t = 3.2; }
-    if (s.step == 21 && s.shots.size() >= 4) s.done = true;
+    if (s.step == 21 && s.shots.size() >= 4) s.step++;           // then the sequence editor's tests, which set s.done
+    if (s.step >= 22) selftest_seq_tick(s, a, dt);
 }
 
 int selftest_report(SelfTest &s, App &a)

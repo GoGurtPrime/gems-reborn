@@ -30,3 +30,5 @@ endif()
 # Each part of the project keeps its targets in its own file.
 include(cmake/formats.cmake OPTIONAL)   # bank and editor file formats
 include(cmake/app.cmake OPTIONAL)       # the Windows application
+include(cmake/envsample.cmake OPTIONAL)   # modulator and sample behaviour against the driver
+include(cmake/sequence.cmake OPTIONAL)    # sequence editor: MIDI files, editor sources

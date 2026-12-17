@@ -805,7 +805,7 @@ static void emit_patches(const gems_model *m, bytes *b, text *t)
 static int env_segments(const gems_envelope *e)
 {
     int n = 0;
-    while (n < GEMS_ENV_SEGMENTS && e->seg[n].len != 0)
+    while (n < GEMS_ENV_SEGMENTS && (e->seg[n].len & 0xFF) != 0)
         n++;
     return n;
 }

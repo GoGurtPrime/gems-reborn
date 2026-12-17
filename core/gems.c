@@ -75,6 +75,11 @@ struct gems {
     size_t    hostq_head, hostq_len;
 
     unsigned long fm_writes, psg_writes, dac_writes;
+
+    /* debug capture of DAC data writes (gems_dac_capture_start) */
+    uint8_t       *dacl_byte;
+    unsigned long *dacl_cyc;
+    size_t         dacl_len, dacl_max;
 };
 
 /* ---- what the Z80 sees ---- */
@@ -109,9 +114,13 @@ static void mem_write(void *ud, uint16_t a, uint8_t v)
         case 1:
             g->fm_writes++;
             g->ym_reg[0][g->ym_addr0] = v;
-            if (g->ym_addr0 == 0x2A)
+            if (g->ym_addr0 == 0x2A) {
                 g->dac_writes++;
-            else if (g->ym_addr0 == 0x28) {         /* key on/off */
+                if (g->dacl_len < g->dacl_max) {
+                    g->dacl_byte[g->dacl_len] = v;
+                    g->dacl_cyc[g->dacl_len++] = g->cpu.cyc;
+                }
+            } else if (g->ym_addr0 == 0x28) {         /* key on/off */
                 int c = v & 7;
                 if (c != 3 && c != 7) {
                     c = c > 3 ? c - 1 : c;
@@ -262,6 +271,8 @@ void gems_destroy(gems *g)
         return;
     for (i = 0; i < GEMS_NBANKS; i++)
         free(g->bank_data[i]);
+    free(g->dacl_byte);
+    free(g->dacl_cyc);
     free(g);
 }
 
@@ -406,6 +417,29 @@ unsigned long gems_fm_writes(const gems *g)  { return g->fm_writes; }
 unsigned long gems_psg_writes(const gems *g) { return g->psg_writes; }
 unsigned long gems_dac_writes(const gems *g) { return g->dac_writes; }
 
+int gems_dac_capture_start(gems *g, size_t max)
+{
+    free(g->dacl_byte);
+    free(g->dacl_cyc);
+    g->dacl_len = g->dacl_max = 0;
+    g->dacl_byte = (uint8_t *)malloc(max ? max : 1);
+    g->dacl_cyc = (unsigned long *)malloc((max ? max : 1) * sizeof(unsigned long));
+    if (!g->dacl_byte || !g->dacl_cyc) {
+        free(g->dacl_byte); free(g->dacl_cyc);
+        g->dacl_byte = NULL; g->dacl_cyc = NULL;
+        return -1;
+    }
+    g->dacl_max = max;
+    return 0;
+}
+const uint8_t *gems_dac_captured(const gems *g, size_t *n, const unsigned long **cycles)
+{
+    if (n) *n = g->dacl_len;
+    if (cycles) *cycles = g->dacl_cyc;
+    return g->dacl_byte;
+}
+unsigned long gems_z80_cycles(const gems *g) { return g->cpu.cyc; }
+
 int gems_fm_key(const gems *g, int ch)        { return ch >= 0 && ch < 6 ? g->fm_keyops[ch] : 0; }
 unsigned long gems_fm_keyons(const gems *g, int ch) { return ch >= 0 && ch < 6 ? g->fm_keyons[ch] : 0; }
 int gems_fm_reg(const gems *g, int part, int reg)   { return g->ym_reg[part & 1][reg & 255]; }
@@ -420,3 +454,40 @@ int gems_fm_freq(const gems *g, int ch)
 int gems_dac_enabled(const gems *g)           { return (g->ym_reg[0][0x2B] & 0x80) != 0; }
 int gems_psg_period(const gems *g, int ch)    { return ch >= 0 && ch < 4 ? g->sn.period[ch] : 0; }
 int gems_psg_attenuation(const gems *g, int ch) { return ch >= 0 && ch < 4 ? g->sn.atten[ch] : 15; }
+
+/* ---- sequencer state (read only; see gems.h) ---- */
+
+#define CCB_BASE 0x1B80
+
+int gems_seq_state(const gems *g, gems_seq_chan out[16], int *sbpt)
+{
+    int i, k, used = 0;
+    const uint32_t base = bank_base[GEMS_BANK_SEQUENCES], cap = bank_cap[GEMS_BANK_SEQUENCES];
+    for (i = 0; i < 16; i++) {
+        const uint8_t *c = g->ram + CCB_BASE + 32 * i;
+        uint32_t addr = c[3] | (c[4] << 8) | ((uint32_t)c[5] << 16);
+        uint32_t tag = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16);
+        unsigned timer = c[7] | (c[8] << 8);
+        gems_seq_chan *o = &out[i];
+        o->in_use = c[6] & 1;
+        o->running = (c[6] >> 4) & 1;
+        o->muted = (c[6] >> 1) & 1;
+        o->sfx_tempo = (c[6] >> 3) & 1;
+        o->seq = c[14];
+        o->vchan = c[15];
+        o->offset = addr >= base && addr - base < cap ? (long)(addr - base) : -1;
+        o->tag = tag >= base && tag - base < cap ? (long)(tag - base) : -1;
+        o->remaining = timer ? (int)(0x10000u - timer) : 0;
+        for (k = 0; k < 4; k++)
+            o->loops[k] = c[16 + 3 * k];
+        o->patch = c[13];
+        used += o->in_use;
+    }
+    if (sbpt) {
+        /* reset vector: di; im 1; ld sp,nn; jp main -> main is at bytes 7-8 */
+        unsigned main_at = g->ram[7] | (g->ram[8] << 8);
+        *sbpt = g->ram[6] == 0xC3 && main_at >= 5 && main_at < Z80_RAM_SIZE
+              ? g->ram[main_at - 5] | (g->ram[main_at - 4] << 8) : -1;
+    }
+    return used;
+}

@@ -15,8 +15,9 @@ the same commands a game sends it, and plays the SHIP example's music, FM sound
 effects, PSG noise and digital sample, to a WAV file or live through the
 Windows audio device. The `gems` application opens a kit, plays its sequences,
 and plays patches from an on-screen keyboard, the computer keyboard or a MIDI
-keyboard. The patch, envelope, sample and sequence editors are placeholder
-panels.
+keyboard. The patch, envelope and sample editors are done (the envelope and sample behaviour
+was measured against the driver, docs/FORMATS.md 3.2 and 3.4); the sequence editor is a placeholder
+panel.
 
 ## You need your own copy of the GEMS kit
 
@@ -95,8 +96,20 @@ earlier run. Settings are in `%APPDATA%\gems-reborn\settings.ini`, the window la
   controllers: 16 tempo (value + 40 bpm), 19 priority, 64 sustain, 68 modulator trigger, 80 modulator,
   82 start sequence; 120 and 123 release held notes. The channel can follow the message or be forced.
 - **Meters**: output level, oscilloscope, FM 1-6 / PSG 1-3 / noise / DAC activity.
-- The envelope, sample and sequence editors are docked placeholders. `app/README.md` says how a
-  panel reads the model, makes an undoable edit, pushes banks and auditions.
+- **Sequence Editor**:
+  - **Sequence list**: New, Duplicate, Clear, rename, and Renumber. Renumbering is explicit and swaps two slots; it can update the Start Sequence and Special references to them.
+  - **Piano roll**:
+    - One colour per channel, with show/hide, solo and mute. Mute changes only what the driver is given: the notes become waits, so it works while playing.
+    - Click to add a note on the grid, drag to move, drag the end to resize, box-select.
+    - Del, Ctrl+C/X/V/A, arrows to transpose or move, Q / Shift+Q to quantize. Ctrl+wheel zooms.
+    - Clicking a note plays it with its channel's patch.
+    - Every non-note opcode sits on the Tempo, Patch, Mix and Flow lanes above the roll, with its proper name and range; loops are drawn as regions. Right-click a lane to insert one.
+  - **Event list**: the same events as a table, with time, channel, kind and values editable in place, and reordering within the same time.
+  - **Checks**: edits that the driver can't play are refused with the reason. That covers a value out of range, a fifth nested loop, a channel past the first empty one, and a bank over 64 KB. Warnings are listed as well.
+  - **Playback and live edits**: Play runs the real driver, and the playhead is read from its channel blocks. An edit is heard without stopping unless it moves bytes the driver is reading; then the sequence restarts.
+  - **Recording**: Record takes notes from the keyboard, the piano or MIDI into one channel, with a count-in and optional quantize.
+  - **MIDI files**: Import MIDI reads format 0 and 1 files (tempo, notes, program changes and the controllers GEMS uses). Export MIDI writes format 1, and importing that file again gives back the same events.
+- `app/README.md` says how a panel reads the model, makes an undoable edit, pushes banks and auditions.
 
 Audio goes out through WASAPI in shared mode, event driven, on the device's
 smallest period where the driver allows it (Windows 10 and later). The machine
@@ -117,13 +130,18 @@ reloading are exact, and that an edit changes what the driver writes to the chip
 notes, MIDI, a sequence and a sample at low volume for about 4 seconds, writes the window's own back
 buffer to `shot_fm.png`, `shot_psg.png`, `shot_noise.png` and `shot.png` beside the path given,
 prints measurements and exits 0 only if every check passed. It works on copies under `out\` and does not touch
-your settings.
+your settings. The sequence editor's part (`app/seq/selftest_seq.cpp`) then:
+- edits a scratch sequence through the editor's own functions and finds every opcode $61-$72 in the compiled bytes;
+- plays a sequence and checks that each FM key-on comes while the driver's playhead is at the note's time;
+- records a note, round-trips a MIDI file, and writes `shot_seq_roll.png` and `shot_seq_list.png`;
+- undoes everything back to SHIP's exact bytes.
 
 ## Checks
 
 ```
 build\test_ship C:\path\to\genesis-gems
 build\test_live C:\path\to\genesis-gems      resampler, live bank replacement, chip-state accessors
+build\test_smf [C:\path\to\genesis-gems]     MIDI file import/export (core/gemssmf.c); SHIP's sequences round-trip
 ```
 
 | Check | Result |
@@ -137,10 +155,12 @@ build\test_live C:\path\to\genesis-gems      resampler, live bank replacement, c
 Not checked: nobody has compared this by ear, or against a real Genesis or
 another emulator. Tempo is driven by the 60 Hz interrupt and has not been
 measured against a reference. The explosion sends 5,909 of the sample's 6,112
-bytes to the DAC; whether the real driver also stops short is not known yet.
+bytes to the DAC; that is the real driver's behaviour (it stops the DAC when it
+loads the last block, FORMATS.md 3.4), not an emulation fault.
 PSG tone was only checked as far as the pitch written to the chip (the kit's
-one PSG tone patch has a silent envelope). Envelopes (the modulator bank) are
-untested because SHIP's is empty.
+one PSG tone patch has a silent envelope). Modulators and the looped, signed
+and packed sample cases were checked against the driver in the emulated
+machine (tests/test_envsample.c), not on hardware.
 
 ## How it fits together
 

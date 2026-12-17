@@ -17,6 +17,8 @@
 #include "app.h"
 #include "png.h"
 #include "selftest.h"
+void selftest_envsmp_tick(SelfTest &s, App &a, double dt);   // selftest_envsmp.cpp
+int  selftest_envsmp_report(SelfTest &s, App &a);
 #include "ui.h"
 
 #include <chrono>
@@ -127,10 +129,11 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 int main(int argc, char **argv)
 {
     std::string folder, selftest_kit, shot_dir = "out";
-    bool selftest = false, light = false;
+    bool selftest = false, light = false, envsmp = false;
     for (int i = 1; i < argc; i++) {
         std::string s = argv[i];
         if (s == "--selftest" && i + 1 < argc) { selftest = true; selftest_kit = argv[++i]; }
+        else if (s == "--selftest-envsmp" && i + 1 < argc) { selftest = true; envsmp = true; selftest_kit = argv[++i]; }
         else if (s == "--light") light = true;
         else if (s == "--shot" && i + 1 < argc) { shot_dir = argv[++i]; size_t c = shot_dir.find_last_of("/\\"); shot_dir = c == std::string::npos ? "." : shot_dir.substr(0, c); }
         else if (s[0] != '-') folder = s;
@@ -218,7 +221,7 @@ int main(int argc, char **argv)
         ImGui::NewFrame();
         ui_main(app, first_frame && !have_layout);
         first_frame = false;
-        if (selftest) selftest_tick(st, app, dt);
+        if (selftest) { if (envsmp) selftest_envsmp_tick(st, app, dt); else selftest_tick(st, app, dt); }
         ImGui::Render();
 
         const float clear[4] = { 0.08f, 0.09f, 0.1f, 1.0f };
@@ -237,7 +240,7 @@ int main(int argc, char **argv)
     }
 
     int code = 0;
-    if (selftest) code = selftest_report(st, app);
+    if (selftest) code = envsmp ? selftest_envsmp_report(st, app) : selftest_report(st, app);
     app.settings.channel = app.channel;
     app.settings.save();
     app_shutdown(app);

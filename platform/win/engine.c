@@ -265,6 +265,8 @@ static void update_meters(engine *e, const int16_t *src, size_t frames)
     e->meters.fm_writes = gems_fm_writes(e->g);
     e->meters.psg_writes = gems_psg_writes(e->g);
     e->meters.dac_writes = gems_dac_writes(e->g);
+    gems_seq_state(e->g, e->meters.seq, &e->meters.seq_sbpt);
+    e->meters.frames += frames;
 }
 
 static void pull(void *user, int16_t *dst, size_t frames)

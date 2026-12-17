@@ -155,6 +155,9 @@ void ui_main(App &a, bool build_layout)
     panel_patches(a);
     panel_keyboard(a);
     panel_patch_editor(a);
+    panel_envelope_editor(a);
+    panel_sample_editor(a);
+    panel_sequence_editor(a);
     panel_meters(a);
     panel_devices(a);
     panel_editor_placeholders(a);

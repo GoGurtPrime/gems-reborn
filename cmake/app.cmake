@@ -31,7 +31,7 @@ target_include_directories(imgui PUBLIC third_party/imgui)
 # One .cpp per panel: dropping a new file into app/panels/ is enough (re-run cmake).
 file(GLOB GEMS_PANELS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/app/panels/*.cpp)
 add_executable(gems
-  app/main.cpp app/app.cpp app/project.cpp app/kit.cpp app/png.cpp app/selftest.cpp app/theme.cpp app/ui.cpp
+  app/main.cpp app/app.cpp app/project.cpp app/kit.cpp app/png.cpp app/selftest.cpp app/selftest_envsmp.cpp app/theme.cpp app/ui.cpp
   ${GEMS_PANELS})
 target_include_directories(gems PRIVATE app)
 target_link_libraries(gems PRIVATE gemswin gemsformats imgui d3d11 dxgi shell32 ole32 dwmapi)

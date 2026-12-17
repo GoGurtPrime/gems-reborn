@@ -99,6 +99,34 @@ const uint8_t *gems_z80_ram(const gems *g);            /* 8192 bytes */
 unsigned long  gems_fm_writes(const gems *g);          /* YM2612 data writes so far */
 unsigned long  gems_psg_writes(const gems *g);
 unsigned long  gems_dac_writes(const gems *g);         /* writes to YM register 2A */
+/* Records each byte written to the DAC (up to `max`) with the Z80 cycle count at the write
+ * (3,579,545 Hz); restarting clears it.  Returns 0 or -1 (out of memory). */
+int            gems_dac_capture_start(gems *g, size_t max);
+const uint8_t *gems_dac_captured(const gems *g, size_t *n, const unsigned long **cycles);
+unsigned long  gems_z80_cycles(const gems *g);
+
+/* Read-only view of the driver's sequencer, for a playhead.  It reads the
+ * GEMS 2.5 driver's 16 channel control blocks (CCBs, 32 bytes each at Z80
+ * $1B80; offsets as named in Z80.ASM: CCBADDR +3..5, CCBFLAGS +6, CCBTIMER
+ * +7..8, CCBSNUM +14, CCBVCHAN +15, CCBLOOP0-3 +16..27) and its tempo word
+ * SBPT (sub-beats per 60 Hz tick, 8 fraction bits; found 5 bytes before the
+ * address the reset vector jumps to).  Another driver version may lay these
+ * out differently. */
+typedef struct gems_seq_chan {
+    int  in_use;        /* CCBFLAGS bit 0 */
+    int  running;       /* bit 4 (not paused) */
+    int  muted;         /* bit 1 */
+    int  sfx_tempo;     /* bit 3: runs at 150 bpm */
+    int  seq, vchan;    /* sequence number and channel within the sequence */
+    long offset;        /* next byte it reads, as an offset into the sequence bank (-1 if outside it) */
+    long tag;           /* first byte of its 16-byte read-ahead buffer, same terms (-1 if invalid) */
+    int  remaining;     /* sub-beats (1/24 beat) until it reads again: -CCBTIMER */
+    int  loops[4];      /* loop stack counters: 0 free, 127 endless, else passes left */
+    int  patch;         /* CCBPNUM */
+} gems_seq_chan;
+/* Fills out[16]; *sbpt (may be NULL) gets SBPT, or -1 if it cannot be found.
+ * Returns the number of CCBs in use. */
+int gems_seq_state(const gems *g, gems_seq_chan out[16], int *sbpt);
 
 #ifdef __cplusplus
 }
